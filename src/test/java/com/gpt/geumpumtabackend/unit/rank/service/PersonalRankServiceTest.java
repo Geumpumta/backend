@@ -1,5 +1,7 @@
 package com.gpt.geumpumtabackend.unit.rank.service;
 
+import com.gpt.geumpumtabackend.rank.daily.DailyRankingReader;
+
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
 import com.gpt.geumpumtabackend.global.exception.ExceptionType;
 import com.gpt.geumpumtabackend.rank.domain.RankingType;
@@ -40,92 +42,19 @@ class PersonalRankServiceTest {
     @Mock
     private UserRepository userRepository;
     
+    @Mock
+    private DailyRankingReader dailyRankingReader;
+
     @InjectMocks
     private PersonalRankService personalRankService;
 
-    @Nested
-    @DisplayName("현재 일간 랭킹 조회")
-    class GetCurrentDaily {
-
-        @Test
-        @DisplayName("현재 일간 랭킹 조회 시 정상적으로 랭킹 정보가 반환된다")
-        void getCurrentDaily_정상조회_랭킹정보반환() {
-            // Given
-            Long userId = 2L;
-            List<PersonalRankingTemp> mockRankingData = List.of(
-                createMockPersonalRankingTemp(1L, "김철수", "profile1.jpg", "SOFTWARE", 7200000L, 1L),
-                createMockPersonalRankingTemp(2L, "박영희", "profile2.jpg", "COMPUTER_ENGINEERING", 5400000L, 2L),
-                createMockPersonalRankingTemp(3L, "이민수", "profile3.jpg", "ELECTRONIC_SYSTEMS", 3600000L, 3L)
-            );
-
-            given(studySessionRepository.calculateCurrentPeriodRanking(any(), any(), any()))
-                .willReturn(mockRankingData);
-
-            // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(userId);
-
-            // Then
-            assertThat(response).isNotNull();
-            assertThat(response.topRanks()).hasSize(3);
-            assertThat(response.myRanking()).isNotNull();
-            assertThat(response.myRanking().userId()).isEqualTo(2L);
-            assertThat(response.myRanking().rank()).isEqualTo(2L);
-            assertThat(response.myRanking().totalMillis()).isEqualTo(5400000L);
-            
-            verify(studySessionRepository).calculateCurrentPeriodRanking(any(), any(), any());
-        }
-
-        @Test
-        @DisplayName("사용자가 랭킹에 없을 때 fallback 랭킹 정보가 생성된다")
-        void getCurrentDaily_사용자랭킹없음_fallback랭킹생성() {
-            // Given
-            Long userId = 999L;
-            List<PersonalRankingTemp> mockRankingData = List.of(
-                createMockPersonalRankingTemp(1L, "김철수", "profile1.jpg", "SOFTWARE", 7200000L, 1L),
-                createMockPersonalRankingTemp(2L, "박영희", "profile2.jpg", "COMPUTER_ENGINEERING", 5400000L, 2L)
-            );
-            
-            User testUser = createTestUser(userId, "홍길동", Department.SOFTWARE);
-
-            given(studySessionRepository.calculateCurrentPeriodRanking(any(), any(), any()))
-                .willReturn(mockRankingData);
-            given(userRepository.findById(userId))
-                .willReturn(Optional.of(testUser));
-
-            // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(userId);
-
-            // Then
-            assertThat(response.topRanks()).hasSize(2);
-            assertThat(response.myRanking()).isNotNull();
-            assertThat(response.myRanking().userId()).isEqualTo(userId);
-            assertThat(response.myRanking().totalMillis()).isEqualTo(0L);
-            assertThat(response.myRanking().rank()).isEqualTo(3L); // 마지막 순위 + 1
-            assertThat(response.myRanking().username()).isEqualTo("홍길동");
-            assertThat(response.myRanking().department()).isEqualTo("소프트웨어전공");
-            
-            verify(userRepository).findById(userId);
-        }
-
-        @Test
-        @DisplayName("사용자가 랭킹에도 없고 DB에도 없을 때 USER_NOT_FOUND 예외가 발생한다")
-        void getCurrentDaily_사용자없음_예외발생() {
-            // Given
-            Long userId = 999L;
-            List<PersonalRankingTemp> mockRankingData = List.of(
-                createMockPersonalRankingTemp(1L, "김철수", "profile1.jpg", "SOFTWARE", 7200000L, 1L)
-            );
-
-            given(studySessionRepository.calculateCurrentPeriodRanking(any(), any(), any()))
-                .willReturn(mockRankingData);
-            given(userRepository.findById(userId))
-                .willReturn(Optional.empty());
-
-            // When & Then
-            assertThatThrownBy(() -> personalRankService.getCurrentDaily(userId))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("exceptionType", ExceptionType.USER_NOT_FOUND);
-        }
+    @Test
+    @DisplayName("현재 일간 조회는 일간 전용 읽기 경로를 사용한다")
+    void currentDailyUsesDailyReader() {
+        var response = new PersonalRankingResponse(List.of(), null);
+        given(dailyRankingReader.get(17L)).willReturn(response);
+        assertThat(personalRankService.getCurrentDaily(17L)).isSameAs(response);
+        verifyNoInteractions(studySessionRepository);
     }
 
     @Nested
@@ -238,7 +167,7 @@ class PersonalRankServiceTest {
                 .willReturn(Optional.of(notInRankingUser));
 
             // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(notInRankingUserId);
+            PersonalRankingResponse response = personalRankService.getCurrentWeekly(notInRankingUserId);
 
             // Then
             assertThat(response.myRanking().rank()).isEqualTo(3L); // 마지막 순위(2) + 1
@@ -261,7 +190,7 @@ class PersonalRankServiceTest {
                 .willReturn(Optional.of(firstUser));
 
             // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(userId);
+            PersonalRankingResponse response = personalRankService.getCurrentWeekly(userId);
 
             // Then
             assertThat(response.myRanking().rank()).isEqualTo(1L); // 0 + 1
@@ -290,7 +219,7 @@ class PersonalRankServiceTest {
                 .willReturn(Optional.of(notInRankingUser));
 
             // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(notInRankingUserId);
+            PersonalRankingResponse response = personalRankService.getCurrentWeekly(notInRankingUserId);
 
             // Then
             assertThat(response.myRanking().rank()).isEqualTo(4L); // 3명 + 1 = 4등
@@ -331,7 +260,7 @@ class PersonalRankServiceTest {
                 .willReturn(Optional.of(userWithNoDepartment));
 
             // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(userId);
+            PersonalRankingResponse response = personalRankService.getCurrentWeekly(userId);
 
             // Then
             assertThat(response.myRanking().rank()).isEqualTo(2L); // 1 + 1
@@ -355,7 +284,7 @@ class PersonalRankServiceTest {
             // 랭킹에 있으므로 userRepository.findById 호출 안됨
 
             // When
-            PersonalRankingResponse response = personalRankService.getCurrentDaily(userId);
+            PersonalRankingResponse response = personalRankService.getCurrentWeekly(userId);
 
             // Then
             assertThat(response.myRanking().rank()).isEqualTo(2L); // 실제 랭킹
@@ -386,7 +315,7 @@ class PersonalRankServiceTest {
                 .willReturn(Optional.empty()); // DB에 사용자 없음
 
             // When & Then
-            assertThatThrownBy(() -> personalRankService.getCurrentDaily(nonExistentUserId))
+            assertThatThrownBy(() -> personalRankService.getCurrentWeekly(nonExistentUserId))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("exceptionType", ExceptionType.USER_NOT_FOUND);
             

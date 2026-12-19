@@ -52,3 +52,10 @@ logging:
     org.hibernate.orm.jdbc.bind: trace
     # ---- 질의문 실행 결과를 살펴봅니다.
     org.hibernate.orm.jdbc.extract: trace
+
+ranking:
+  daily:
+    enabled: true
+    read-redis: ${RANKING_DAILY_READ_REDIS:true}
+    host: ${RANKING_REDIS_HOST:localhost}
+    port: ${RANKING_REDIS_PORT:6381}

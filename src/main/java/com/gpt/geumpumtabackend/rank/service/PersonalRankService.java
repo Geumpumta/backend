@@ -1,5 +1,7 @@
 package com.gpt.geumpumtabackend.rank.service;
 
+import com.gpt.geumpumtabackend.rank.daily.DailyRankingReader;
+
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
 import com.gpt.geumpumtabackend.global.exception.ExceptionType;
 import com.gpt.geumpumtabackend.rank.domain.RankingType;
@@ -25,6 +27,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PersonalRankService {
 
+    private final DailyRankingReader dailyRankingReader;
     private final UserRankingRepository userRankingRepository;
     private final StudySessionRepository studySessionRepository;
     private final UserRepository userRepository;
@@ -32,12 +35,7 @@ public class PersonalRankService {
     현재 진행 중인 세션의 일간 랭킹 조회
      */
     public PersonalRankingResponse getCurrentDaily(Long userId) {
-        LocalDate today = LocalDate.now();
-        LocalDateTime startToday = today.atStartOfDay();
-        LocalDateTime endToday = today.atTime(23, 59, 59);
-        LocalDateTime nowTime = LocalDateTime.now();
-        List<PersonalRankingTemp> userRankingTempList = studySessionRepository.calculateCurrentPeriodRanking(startToday, endToday, nowTime);
-        return buildPersonalRankingResponse(userRankingTempList, userId);
+        return dailyRankingReader.get(userId);
     }
 
     /*

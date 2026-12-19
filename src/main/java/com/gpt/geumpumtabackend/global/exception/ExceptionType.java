@@ -29,6 +29,7 @@ public enum ExceptionType {
     TOKEN_NOT_MATCHED(UNAUTHORIZED, "T002","일치하지 않는 토큰입니다"),
 
     // User
+    DAILY_RANK_UNAVAILABLE(SERVICE_UNAVAILABLE, "RK001", "일간 랭킹을 잠시 조회할 수 없습니다."),
     USER_NOT_FOUND(NOT_FOUND, "U001","사용자가 존재하지 않습니다"),
     SCHOOL_EMAIL_ALREADY_REGISTERED(FORBIDDEN, "U002", "학교 이메일이 등록된 상태입니다"),
     DUPLICATED_SCHOOL_EMAIL(CONFLICT, "U003", "이미 사용중인 학교 이메일입니다"),

@@ -1,7 +1,7 @@
 package com.gpt.geumpumtabackend.study.service;
-import com.gpt.geumpumtabackend.fcm.domain.NotificationOutbox;
-import com.gpt.geumpumtabackend.fcm.outbox.NotificationOutboxCommandService;
-import com.gpt.geumpumtabackend.fcm.outbox.NotificationOutboxWorkerService;
+
+import com.gpt.geumpumtabackend.rank.daily.RankChanged;
+import java.time.Clock;
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
 import com.gpt.geumpumtabackend.global.exception.ExceptionType;
 import com.gpt.geumpumtabackend.study.config.StudyProperties;
@@ -22,9 +22,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -32,19 +32,20 @@ import java.util.List;
 @Slf4j
 public class StudySessionService {
 
+    private final ExpiredSessionCloser expiredSessionCloser;
+    private final Clock clock;
     private final StudySessionRepository studySessionRepository;
     private final UserRepository userRepository;
     private final CampusWiFiValidationService wifiValidationService;
     private final StudyProperties studyProperties;
     private final ApplicationEventPublisher eventPublisher;
-    private final NotificationOutboxCommandService notificationOutboxCommandService;
 
     /*
     메인 홈
      */
     public StudySessionResponse getTodayStudySession(Long userId) {
-        LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime startOfDay = LocalDate.now(clock).atStartOfDay();
+        LocalDateTime now = LocalDateTime.now(clock);
         StudySession activeSession = studySessionRepository.findByUser_IdAndStatus(userId, StudyStatus.STARTED)
                 .orElse(null);
         boolean isStudying = activeSession != null;
@@ -56,10 +57,11 @@ public class StudySessionService {
     /*
     공부 시작
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public StudyStartResponse startStudySession(StudyStartRequest request, Long userId) {
         verifyCampusWifiConnection(request, userId);
         StudySession savedSession = makeStudySession(userId);
+        eventPublisher.publishEvent(new RankChanged(userId));
         return StudyStartResponse.fromEntity(savedSession);
     }
 
@@ -68,10 +70,13 @@ public class StudySessionService {
      */
     @Transactional
     public void endStudySession(StudyEndRequest endRequest, Long userId) {
+        userRepository.findByIdForUpdate(userId);
         StudySession studysession = studySessionRepository.findByIdAndUser_Id(endRequest.studySessionId(), userId)
                 .orElseThrow(()->new BusinessException(ExceptionType.STUDY_SESSION_NOT_FOUND));
-        LocalDateTime endTime = LocalDateTime.now();
+        if (studysession.getStatus() != StudyStatus.STARTED) return;
+        LocalDateTime endTime = LocalDateTime.now(clock);
         studysession.endStudySession(endTime);
+        eventPublisher.publishEvent(new RankChanged(userId, studysession.getStartTime(), endTime));
         eventPublisher.publishEvent(new StudySessionEndedEvent(userId));
     }
 
@@ -92,39 +97,33 @@ public class StudySessionService {
             throw mapWiFiValidationException(validationResult);
         }
     }
-    public StudySession makeStudySession(Long userId){
+    private StudySession makeStudySession(Long userId){
+        User user = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new BusinessException(ExceptionType.USER_NOT_FOUND));
         // 현재 진행 중인 세션(STARTED 상태)만 체크
         studySessionRepository.findByUser_IdAndStatus(userId, StudyStatus.STARTED)
                 .ifPresent(session -> {
                     throw new BusinessException(ExceptionType.ALREADY_STUDY_SESSION);
                 });
 
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BusinessException(ExceptionType.USER_NOT_FOUND));
 
         StudySession newStudySession = new StudySession();
-        LocalDateTime startTime = LocalDateTime.now();
+        LocalDateTime startTime = LocalDateTime.now(clock);
         newStudySession.startStudySession(startTime, user);
         return studySessionRepository.save(newStudySession);
     }
 
-    @Transactional
     public void endExpiredMaxFocusSessions() {
         int maxFocusHours = studyProperties.getMaxFocusHours();
-        LocalDateTime cutoffTime = LocalDateTime.now().minusHours(maxFocusHours);
+        LocalDateTime cutoffTime = LocalDateTime.now(clock).minusHours(maxFocusHours);
 
         List<StudySession> expiredSessions = studySessionRepository.findAllByStatusAndStartTimeBefore(
                 StudyStatus.STARTED, cutoffTime
         );
 
         for (StudySession expiredSession : expiredSessions) {
-            expiredSession.endMaxFocusStudySession(maxFocusHours);
-            // 만료된 세션에 대해서 OutboxEntity에 내역을 추가
-            notificationOutboxCommandService.createMaxFocusOutbox(
-                    expiredSession.getId(),
-                    expiredSession.getUser().getId(),
-                    maxFocusHours
-            );
+            expiredSessionCloser.close(expiredSession.getUser().getId(), expiredSession.getId(),
+                    cutoffTime, maxFocusHours);
         }
     }
 }
