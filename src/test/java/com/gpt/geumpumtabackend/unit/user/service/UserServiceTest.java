@@ -1,5 +1,7 @@
 package com.gpt.geumpumtabackend.unit.user.service;
 
+import org.springframework.context.ApplicationEventPublisher;
+
 import com.gpt.geumpumtabackend.badge.dto.response.NewBadgeResponse;
 import com.gpt.geumpumtabackend.badge.service.BadgeService;
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
@@ -57,6 +59,9 @@ class UserServiceTest {
 
     @Mock
     private BadgeService badgeService;
+
+    @Mock
+    private ApplicationEventPublisher events;
 
     @InjectMocks
     private UserService userService;
@@ -287,7 +292,7 @@ class UserServiceTest {
                     "newname"
             );
 
-            given(userRepository.findById(userId)).willReturn(Optional.of(user));
+            given(userRepository.findByIdForUpdate(userId)).willReturn(Optional.of(user));
 
             // When
             userService.updateUserProfile(request, userId);
@@ -343,7 +348,7 @@ class UserServiceTest {
             // Given
             Long userId = 1L;
             User user = createTestUser(userId, UserRole.USER);
-            given(userRepository.findById(userId)).willReturn(Optional.of(user));
+            given(userRepository.findByIdForUpdate(userId)).willReturn(Optional.of(user));
 
             // When
             userService.withdrawUser(userId);

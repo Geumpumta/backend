@@ -1,6 +1,11 @@
 package com.gpt.geumpumtabackend.unit.study.service;
 
 import com.gpt.geumpumtabackend.fcm.outbox.NotificationOutboxCommandService;
+import com.gpt.geumpumtabackend.rank.daily.RankChanged;
+import java.time.Clock;
+import org.mockito.Spy;
+import com.gpt.geumpumtabackend.study.service.ExpiredSessionCloser;
+
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
 import com.gpt.geumpumtabackend.global.exception.ExceptionType;
 import com.gpt.geumpumtabackend.study.config.StudyProperties;
@@ -60,6 +65,11 @@ class StudySessionServiceTest {
     @Mock
     private NotificationOutboxCommandService notificationOutboxCommandService;
     
+    @Spy
+    private Clock clock = Clock.systemDefaultZone();
+    @Mock
+    private ExpiredSessionCloser expiredSessionCloser;
+
     @InjectMocks
     private StudySessionService studySessionService;
 
@@ -86,7 +96,7 @@ class StudySessionServiceTest {
             // Mock 설정
             given(wifiValidationService.validateCampusWiFi(gatewayIp, clientIp))
                 .willReturn(WiFiValidationResult.valid("캠퍼스 네트워크입니다"));
-            given(userRepository.findById(userId))
+            given(userRepository.findByIdForUpdate(userId))
                 .willReturn(Optional.of(testUser));
             given(studySessionRepository.save(any(StudySession.class)))
                 .willReturn(mockSession);
@@ -99,7 +109,7 @@ class StudySessionServiceTest {
             assertThat(response.studySessionId()).isEqualTo(100L);
 
             verify(wifiValidationService).validateCampusWiFi(gatewayIp, clientIp);
-            verify(userRepository).findById(userId);
+            verify(userRepository).findByIdForUpdate(userId);
             verify(studySessionRepository).save(any(StudySession.class));
         }
 
@@ -123,7 +133,7 @@ class StudySessionServiceTest {
                 .hasFieldOrPropertyWithValue("exceptionType", ExceptionType.WIFI_NOT_CAMPUS_NETWORK);
 
             verify(wifiValidationService).validateCampusWiFi(gatewayIp, clientIp);
-            verify(userRepository, never()).findById(anyLong());
+            verify(userRepository, never()).findByIdForUpdate(anyLong());
             verify(studySessionRepository, never()).save(any());
         }
 
@@ -160,7 +170,7 @@ class StudySessionServiceTest {
 
             given(wifiValidationService.validateCampusWiFi(gatewayIp, clientIp))
                 .willReturn(WiFiValidationResult.valid("캠퍼스 네트워크입니다"));
-            given(userRepository.findById(userId))
+            given(userRepository.findByIdForUpdate(userId))
                 .willReturn(Optional.empty());
 
             // When & Then
@@ -344,11 +354,30 @@ class StudySessionServiceTest {
 
             assertThat(cutoffTimeCaptor.getValue())
                     .isBetween(beforeCall.minusHours(3), afterCall.minusHours(3));
-            assertThat(expiredSession.getEndTime()).isEqualTo(sessionStartTime.plusHours(3));
-            assertThat(expiredSession.getTotalMillis()).isEqualTo(10_800_000L);
-            assertThat(expiredSession.getStatus()).isEqualTo(StudyStatus.FINISHED);
-            verify(notificationOutboxCommandService).createMaxFocusOutbox(10L, 1L, 3);
+            verify(expiredSessionCloser).close(eq(1L), eq(10L), eq(cutoffTimeCaptor.getValue()), eq(3));
         }
+    }
+
+    @Test
+    @DisplayName("만료 처리를 재시도해도 알림과 랭킹 변경을 한 번만 기록한다")
+    void expired_session_records_both_events_once() {
+        var user = createTestUser(1L, "test-user", Department.SOFTWARE);
+        var start = LocalDateTime.of(2026, 11, 1, 9, 0);
+        var session = new StudySession();
+        session.startStudySession(start, user);
+        setStudySessionId(session, 10L);
+        given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(user));
+        given(studySessionRepository.findByIdAndUser_Id(10L, 1L)).willReturn(Optional.of(session));
+        var closer = new ExpiredSessionCloser(userRepository, studySessionRepository,
+                eventPublisher, notificationOutboxCommandService);
+
+        closer.close(1L, 10L, start.plusMinutes(1), 3);
+        closer.close(1L, 10L, start.plusMinutes(1), 3);
+
+        assertThat(session.getStatus()).isEqualTo(StudyStatus.FINISHED);
+        assertThat(session.getTotalMillis()).isEqualTo(10_800_000L);
+        verify(notificationOutboxCommandService).createMaxFocusOutbox(10L, 1L, 3);
+        verify(eventPublisher).publishEvent(new RankChanged(1L, start, start.plusHours(3)));
     }
 
     private User createTestUser(Long id, String name, Department department) {

@@ -1,0 +1,10 @@
+// Optional for a checkout containing unfinished, unrelated load-test sources.
+allprojects {
+    plugins.withId('java') {
+        sourceSets.main.java.exclude(
+            '**/fcm/loadtest/LoadTestFcmOutboxController.java',
+            '**/fcm/loadtest/MockFcmMessageSender.java'
+        )
+        sourceSets.test.java.exclude('**/RankingAggregationRetryBackoffPolicyTest.java')
+    }
+}

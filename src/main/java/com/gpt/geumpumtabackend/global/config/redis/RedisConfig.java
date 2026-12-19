@@ -1,5 +1,8 @@
 package com.gpt.geumpumtabackend.global.config.redis;
 
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
 import org.springframework.context.annotation.Bean;
@@ -19,6 +22,7 @@ public class RedisConfig {
     private final RedisProperties redisProperties;
 
     @Bean
+    @Primary
     public RedisConnectionFactory redisConnectionFactory() {
         RedisStandaloneConfiguration config =
                 new RedisStandaloneConfiguration(
@@ -31,6 +35,12 @@ public class RedisConfig {
         }
 
         return new LettuceConnectionFactory(config);
+    }
+
+    @Bean
+    @Primary
+    public StringRedisTemplate stringRedisTemplate(RedisConnectionFactory connectionFactory) {
+        return new StringRedisTemplate(connectionFactory);
     }
 
     @Bean

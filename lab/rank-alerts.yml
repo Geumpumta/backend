@@ -1,0 +1,8 @@
+groups:
+  - name: ranking-lab
+    rules:
+      - alert: RankingRedisNodeDown
+        expr: (redis_up{job="rank-redis"} == 0) and on(job, instance, node) (up{job="rank-redis"} == 1)
+        for: 4s
+        annotations:
+          summary: '랭킹 Redis {{ $labels.node }} 접속 실패'

@@ -1,0 +1,11 @@
+route:
+  receiver: lab-inbox
+  group_by: ['alertname', 'node']
+  group_wait: 0s
+  group_interval: 2s
+  repeat_interval: 1h
+receivers:
+  - name: lab-inbox
+    webhook_configs:
+      - url: http://app:9125/alerts
+        send_resolved: true

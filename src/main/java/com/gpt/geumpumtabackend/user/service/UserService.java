@@ -1,5 +1,8 @@
 package com.gpt.geumpumtabackend.user.service;
 
+import org.springframework.context.ApplicationEventPublisher;
+import com.gpt.geumpumtabackend.rank.daily.RankChanged;
+
 
 import com.gpt.geumpumtabackend.global.exception.BusinessException;
 import com.gpt.geumpumtabackend.global.exception.ExceptionType;
@@ -32,6 +35,7 @@ import java.util.Random;
 @Transactional(readOnly = true)
 public class UserService {
 
+    private final ApplicationEventPublisher events;
     private final UserRepository userRepository;
     private final JwtHandler jwtHandler;
     private final JwtProperties jwtProperties;
@@ -74,6 +78,7 @@ public class UserService {
         Token token = issueToken(user);
         TokenResponse tokenResponse = TokenResponse.to(token);
         badgeService.grantWelcomeBadge(userId);
+        events.publishEvent(new RankChanged(userId));
         return CompleteRegistrationResponse.of(tokenResponse);
     }
 
@@ -103,10 +108,11 @@ public class UserService {
 
     @Transactional
     public void updateUserProfile(ProfileUpdateRequest request, Long userId) {
-        User user = userRepository.findById(userId)
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(()->new BusinessException(ExceptionType.USER_NOT_FOUND));
 
         user.updateProfile(request.imageUrl(), request.publicId(), request.nickname());
+        events.publishEvent(new RankChanged(userId));
     }
 
     @Transactional
@@ -118,11 +124,12 @@ public class UserService {
 
     @Transactional
     public void withdrawUser(Long userId) {
-        User user = userRepository.findById(userId)
+        User user = userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() -> new BusinessException(ExceptionType.USER_NOT_FOUND));
 
         userSessionService.revokeAllByUserId(userId);
         userRepository.deleteById(userId);
+        events.publishEvent(new RankChanged(userId));
     }
 
     @Transactional
@@ -137,6 +144,7 @@ public class UserService {
         user.restore(nickname, email, schoolEmail, studentId);
 
         Token token = issueToken(user);
+        events.publishEvent(new RankChanged(userId));
         return TokenResponse.to(token);
     }
 

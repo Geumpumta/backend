@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Ranking
+    folder: Ranking
+    type: file
+    options:
+      path: /opt/ranking-dashboards

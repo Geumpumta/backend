@@ -1,0 +1,20 @@
+groups:
+  - name: ranking-incident
+    rules:
+      - alert: RankingAppPathUnavailable
+        expr: (rank_app_redis_ping_up == 0 and rank_sentinel_discovery_up == 1) and on() (sum(redis_up{job="rank-redis"} == 1) == 3)
+        for: 4s
+        annotations:
+          summary: External Redis probes succeed while the application path fails.
+      - alert: RankingMetricsUnavailable
+        expr: (up{job=~"rank-redis|rank-path|rank-app"} == 0) or (up{job="rank-redis"} == 1 unless on(node) redis_up{job="rank-redis"}) or absent(up{job="rank-redis",node="redis-a"}) or absent(up{job="rank-redis",node="redis-b"}) or absent(up{job="rank-redis",node="redis-c"})
+        for: 4s
+        annotations:
+          summary: Monitoring path is missing or failing.
+      - alert: RankingHttpErrors
+        expr: |
+          (sum(increase(http_server_requests_seconds_count{job="rank-app",uri="/api/v1/rank/personal/daily",status=~"5.."}[10s]))
+           / sum(increase(http_server_requests_seconds_count{job="rank-app",uri="/api/v1/rank/personal/daily"}[10s])) > 0.05)
+          and (sum(increase(http_server_requests_seconds_count{job="rank-app",uri="/api/v1/rank/personal/daily"}[10s])) >= 20)
+        annotations:
+          summary: Daily ranking 5xx exceeds five percent with sufficient traffic.

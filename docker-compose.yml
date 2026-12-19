@@ -36,6 +36,13 @@ services:
     networks:
       - appnet
 
+  ranking-redis:
+    image: redis:7.2-alpine
+    ports:
+      - "127.0.0.1:6381:6379"
+    networks:
+      - appnet
+
 networks:
   appnet:
     driver: bridge

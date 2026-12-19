@@ -1,0 +1,33 @@
+ranking:
+  daily:
+    enabled: true
+    read-redis: true
+    poll-ms: 100
+    password: ${RANK_LAB_PASSWORD}
+    sentinel:
+      master: ranking
+      nodes: sentinel-1:26379,sentinel-2:26379,sentinel-3:26379
+      password: ${RANK_LAB_PASSWORD}
+
+management:
+  server:
+    port: 9091
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+
+campus:
+  wifi:
+    networks:
+      - name: RANK_LAB
+        gateway-ips: ["172.30.64.1"]
+        ip-ranges: ["172.30.64.0/18"]
+        active: true
+        description: 로컬 랭킹 복구 실습
+
+logging:
+  level:
+    com.gpt.geumpumtabackend.rank.daily.DailyRankingReader: DEBUG
+    org.hibernate.orm.jdbc.bind: WARN
+    org.hibernate.orm.jdbc.extract: WARN
