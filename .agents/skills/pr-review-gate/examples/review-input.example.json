@@ -1,0 +1,29 @@
+{
+  "intent": "소액 주문을 허용하기 위해 최소 결제 금액을 500원에서 100원으로 낮춥니다.",
+  "architecture": "checkout 엔드포인트가 charge_status()로 승인 여부를 판정하므로, 비교식 변경이 곧바로 API 응답 코드에 영향을 줍니다.",
+  "assessments": {
+    "intent": {
+      "grade": "red",
+      "reason_ko": "PR 설명과 달리 정확히 100원인 주문이 거절되는 경계값 버그가 있습니다.",
+      "reason_en": "Rejects orders of exactly 100, contradicting the PR description."
+    },
+    "architecture": {
+      "grade": "green",
+      "reason_ko": "기존 최소 결제 판정 함수 내부에서만 처리해 구조를 유지합니다.",
+      "reason_en": "Keeps logic inside the existing charge_status boundary."
+    },
+    "tests": {
+      "grade": "orange",
+      "reason_ko": "99·100·101원 경계값 테스트 추가가 필요합니다.",
+      "reason_en": "Missing boundary unit tests for 99, 100, and 101."
+    }
+  },
+  "comments": [
+    {
+      "path": "src/payments/charge.py",
+      "line": 6,
+      "severity": "blocking",
+      "body": "[R-01] <= 비교식 때문에 최소 금액과 같은 100원 주문이 거절됩니다. < 조건으로 유지하고 99·100·101 경계값 테스트를 추가해 주세요."
+    }
+  ]
+}
