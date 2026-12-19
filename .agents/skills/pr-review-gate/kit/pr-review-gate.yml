@@ -29,7 +29,8 @@ jobs:
           sparse-checkout: .github/pr-review-gate
       - name: Run 3-Stage PR Review Gate
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Optional PR_REVIEW_MERGE_TOKEN (GitHub App/PAT) enables push-triggered CD chains when auto-merge is on.
+          GH_TOKEN: ${{ secrets.PR_REVIEW_MERGE_TOKEN || github.token }}
           PR_REVIEW_OPENAI_API_KEY: ${{ secrets.PR_REVIEW_OPENAI_API_KEY }}
           PR_REVIEW_MODEL: ${{ vars.PR_REVIEW_MODEL }}
           PR_REVIEW_LANGUAGE: ${{ vars.PR_REVIEW_LANGUAGE }}

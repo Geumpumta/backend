@@ -877,6 +877,20 @@ def run_github_gate(repo: str, number: int, head_sha: str, *, post: bool, merge_
         print(f"Merge held: overall={overall}, ci={ci}, awaiting_review={awaiting_review}")
 
 
+def run_github_head_refresh(repo: str, head_sha: str, base_ref: str, *, post: bool) -> int:
+    """Refresh gate summaries for open non-draft PRs targeting `base_ref` whose current HEAD matches `head_sha`."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise ValueError("Expected OWNER/REPO.")
+    prs = gh_api(f"repos/{repo}/pulls?state=open&base={base_ref}&per_page=100", paginate=True)
+    matched = [
+        pr for pr in prs
+        if not pr.get("draft") and (pr.get("head") or {}).get("sha") == head_sha
+    ]
+    for pr in matched:
+        run_github_gate(repo, pr["number"], head_sha, post=post, merge_if_ready=False, wait_ci=0)
+    return len(matched)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="PR Review Gate CLI")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -906,6 +920,12 @@ def main(argv: list[str] | None = None) -> None:
     p_gh.add_argument("--post", action="store_true")
     p_gh.add_argument("--merge-if-ready", action="store_true")
     p_gh.add_argument("--wait-ci", type=int, default=0)
+
+    p_gh_head = sub.add_parser("github-head", help="refresh gate comments for open PRs matching a completed CI head SHA")
+    p_gh_head.add_argument("repo")
+    p_gh_head.add_argument("--head", required=True)
+    p_gh_head.add_argument("--base", required=True)
+    p_gh_head.add_argument("--post", action="store_true")
 
     p_deploy = sub.add_parser("deploy-check", help="Stage 3: scan release diff for DB/config/domain deploy risks")
     p_deploy.add_argument("repo", type=Path)
@@ -950,6 +970,9 @@ def main(argv: list[str] | None = None) -> None:
                 merge_if_ready=args.merge_if_ready,
                 wait_ci=max(0, args.wait_ci),
             )
+        elif args.action == "github-head":
+            count = run_github_head_refresh(args.repo, args.head, args.base, post=args.post)
+            print(f"Refreshed {count} PR(s) for head {args.head[:7]}.")
         elif args.action == "deploy-check":
             pr = read_local_pr(args.repo, args.base, args.head, 0, "deploy-check", "")
             report = analyze_deploy_risk(pr["files"])

@@ -389,6 +389,22 @@ class HardeningRegressionTests(unittest.TestCase):
         self.assertIn("head `aaa1111`", posted_bodies[1])
         self.assertEqual(merged, [{"sha": "aaa1111", "merge_method": "squash"}])
 
+    def test_run_github_head_refresh_updates_only_matching_non_draft_prs(self):
+        prs = [
+            {"number": 10, "draft": False, "head": {"sha": "abc1234"}},
+            {"number": 11, "draft": True, "head": {"sha": "abc1234"}},
+            {"number": 12, "draft": False, "head": {"sha": "def5678"}},
+        ]
+        refreshed = []
+        with (
+            mock.patch.object(rg, "gh_api", return_value=prs),
+            mock.patch.object(rg, "run_github_gate", side_effect=lambda r, n, h, **kw: refreshed.append((n, h, kw))),
+        ):
+            count = rg.run_github_head_refresh("org/repo", "abc1234", "dev", post=True)
+
+        self.assertEqual(count, 1)
+        self.assertEqual(refreshed, [(10, "abc1234", {"post": True, "merge_if_ready": False, "wait_ci": 0})])
+
 
 if __name__ == "__main__":
     unittest.main()
