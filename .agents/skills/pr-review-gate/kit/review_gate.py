@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -74,7 +75,10 @@ DEPLOY_CHECKS = (
     (
         "config_infra",
         "🟠 설정 · 환경변수 · 인프라 변경",
-        re.compile(r"(?:^|[/.\-_])(?:\.env|application[^/]*\.ya?ml|config|docker|helm|k8s|terraform|workflows)(?:$|[/.\-_])"),
+        re.compile(
+            r"(?:^|/)(?:dockerfile(?:\.[^/]*)?|\.env(?:\.[^/]*|rc)?)$"
+            r"|(?:^|[/.\-_])(?:application[^/]*\.ya?ml|config|docker|helm|k8s|terraform|workflows)(?:$|[/.\-_])"
+        ),
         "스테이징/프로덕션 환경변수·시크릿 동기화, 기본값 안전성, 리소스/헬스체크 설정 확인",
     ),
     (
@@ -206,49 +210,56 @@ def read_local_pr(repo: Path, base: str, head: str, number: int, title: str | No
     }
 
 
-def sanitize_text(value: object, limit: int = 1200) -> str:
+def sanitize_text(value: object, limit: int = 1200, field: str = "text") -> str:
     if not isinstance(value, str):
-        raise ValueError("Review text must be a string.")
+        raise ValueError(f"Field '{field}' must be a string.")
     cleaned = " ".join(value.split())
     if not cleaned or len(cleaned) > limit:
-        raise ValueError("Review text is empty or exceeds its length limit.")
+        raise ValueError(f"Field '{field}' is empty or exceeds {limit} characters.")
     return cleaned
 
 
-def validate_review(raw: dict, files: list[dict]) -> dict:
+def validate_review(raw: object, files: list[dict]) -> dict:
     """Validate LLM review JSON and anchor inline comments strictly to added `+` lines."""
+    if not isinstance(raw, dict):
+        raise ValueError("Review JSON root must be an object.")
     allowed_lines = {
         (f["filename"], new_line)
         for f in files
         for kind, _, new_line, _ in diff_rows(f.get("patch") or "")
         if kind == "add"
     }
-    review = {key: sanitize_text(raw.get(key)) for key in ("intent", "architecture")}
+    review = {key: sanitize_text(raw.get(key), field=key) for key in ("intent", "architecture")}
     assessments_raw = raw.get("assessments")
     if not isinstance(assessments_raw, dict):
-        raise ValueError("Missing assessments object.")
+        raise ValueError("Field 'assessments' must be an object.")
     review["assessments"] = {}
     for key in ASSESSMENTS:
         item = assessments_raw.get(key)
-        if not isinstance(item, dict) or item.get("grade") not in SIGNALS:
-            raise ValueError(f"Invalid assessment for '{key}'.")
+        if not isinstance(item, dict):
+            raise ValueError(f"Field 'assessments.{key}' must be an object.")
+        grade = item.get("grade")
+        if not isinstance(grade, str) or grade not in SIGNALS:
+            raise ValueError(f"Field 'assessments.{key}.grade' must be one of {list(SIGNALS)}.")
         review["assessments"][key] = {
-            "grade": item["grade"],
-            "reason_ko": sanitize_text(item.get("reason_ko"), 120),
-            "reason_en": sanitize_text(item.get("reason_en"), 140),
+            "grade": grade,
+            "reason_ko": sanitize_text(item.get("reason_ko"), 120, field=f"assessments.{key}.reason_ko"),
+            "reason_en": sanitize_text(item.get("reason_en"), 140, field=f"assessments.{key}.reason_en"),
         }
 
     comments_raw = raw.get("comments", [])
     if not isinstance(comments_raw, list):
-        raise ValueError("Review comments must be a list.")
+        raise ValueError("Field 'comments' must be a list.")
 
     anchored: dict[tuple[str, int], dict] = {}
     unanchored_blockers: list[str] = []
-    for item in comments_raw:
+    for idx, item in enumerate(comments_raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"Field 'comments[{idx}]' must be an object.")
         path, line, severity = item.get("path"), item.get("line"), item.get("severity")
-        if severity not in SEVERITIES:
-            raise ValueError(f"Unknown inline comment severity: {severity!r}")
-        body = sanitize_text(item.get("body"))
+        if not isinstance(severity, str) or severity not in SEVERITIES:
+            raise ValueError(f"Field 'comments[{idx}].severity' must be one of {list(SEVERITIES)}.")
+        body = sanitize_text(item.get("body"), field=f"comments[{idx}].body")
         if not isinstance(path, str) or type(line) is not int or (path, line) not in allowed_lines:
             if severity == "blocking" and body not in unanchored_blockers:
                 unanchored_blockers.append(body)
@@ -343,7 +354,15 @@ def evaluate_gate(risk: dict, review: dict | None, ci: str = "unknown", *, await
     return overall, headline, rows
 
 
-def render_review_markdown(risk: dict, review: dict | None, source: str, ci: str = "unknown", *, awaiting_review: bool = False) -> str:
+def render_review_markdown(
+    risk: dict,
+    review: dict | None,
+    source: str,
+    ci: str = "unknown",
+    *,
+    awaiting_review: bool = False,
+    head_sha: str | None = None,
+) -> str:
     _, headline, rows = evaluate_gate(risk, review, ci, awaiting_review=awaiting_review)
     lines = [
         f"<!-- {MARKER} -->",
@@ -370,7 +389,8 @@ def render_review_markdown(risk: dict, review: dict | None, source: str, ci: str
             lines.append(f"- `{comment['path']}:{comment['line']}` ({sev}) — {escape_md(comment['body'])}")
         for reason in review.get("unanchored_blockers", []):
             lines.append(f"- **🔴 막음 (라인 외) / Unanchored Blocking** — {escape_md(reason)}")
-    lines += ["", f"_{source}_"]
+    rev_note = f" · head `{head_sha[:7]}`" if head_sha else ""
+    lines += ["", f"_{source}{rev_note}_"]
     return "\n".join(lines)
 
 
@@ -384,18 +404,74 @@ KEPT_DEFAULTS = {
 }
 
 
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
 def extract_kept_sections(previous: str) -> dict[str, str]:
-    """Preserve hand-written Rules and Checks sections when regenerating REVIEW.md."""
+    """Preserve hand-written Rules and Checks sections while ignoring `##` inside fenced code blocks."""
     kept = dict(KEPT_DEFAULTS)
+    lines = previous.splitlines()
     for heading in KEPT_DEFAULTS:
-        start = previous.find(heading + "\n")
-        if start >= 0:
-            body = previous[start + len(heading) + 1:]
-            next_h2 = body.find("\n## ")
-            if next_h2 >= 0:
-                body = body[:next_h2]
-            kept[heading] = body.strip() or KEPT_DEFAULTS[heading]
+        start_idx = None
+        fence_char = ""
+        fence_len = 0
+        for idx, line in enumerate(lines):
+            fence_match = FENCE_RE.match(line)
+            if fence_match:
+                token = fence_match.group(1)
+                if not fence_char:
+                    fence_char, fence_len = token[0], len(token)
+                elif token[0] == fence_char and len(token) >= fence_len:
+                    fence_char, fence_len = "", 0
+                continue
+            if not fence_char and line.strip() == heading:
+                start_idx = idx + 1
+                break
+        if start_idx is None:
+            continue
+        collected: list[str] = []
+        fence_char = ""
+        fence_len = 0
+        for line in lines[start_idx:]:
+            fence_match = FENCE_RE.match(line)
+            if fence_match:
+                token = fence_match.group(1)
+                if not fence_char:
+                    fence_char, fence_len = token[0], len(token)
+                elif token[0] == fence_char and len(token) >= fence_len:
+                    fence_char, fence_len = "", 0
+                collected.append(line)
+                continue
+            if not fence_char and line.startswith("## "):
+                break
+            collected.append(line)
+        body = "\n".join(collected).strip()
+        kept[heading] = body or KEPT_DEFAULTS[heading]
     return kept
+
+
+def write_text_atomic(dest: Path, content: str) -> None:
+    """Write content to a sibling temp file and atomically replace `dest` so failures preserve existing files."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, dest)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def build_review_md(prs: list[dict], source: str, previous: str = "") -> str:
@@ -529,6 +605,15 @@ def validate_repo_pr(repo: str, number: int) -> str:
     return f"repos/{repo}/pulls/{number}"
 
 
+def fetch_pr_files(ep: str, pr: dict) -> list[dict]:
+    files = gh_api(ep + "/files?per_page=100", paginate=True)
+    if len(files) < pr.get("changed_files", 0):
+        raise ValueError(
+            f"PR #{pr.get('number', '?')} file list was truncated ({len(files)}/{pr.get('changed_files')}); refusing to score."
+        )
+    return files
+
+
 def fetch_recent_prs(repo: str, days: int) -> list[dict]:
     root = validate_repo_pr(repo, 1).rsplit("/", 1)[0]
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -546,7 +631,7 @@ def fetch_recent_prs(repo: str, days: int) -> list[dict]:
     for num in sorted(numbers):
         ep = validate_repo_pr(repo, num)
         pr = gh_api(ep)
-        pr["files"] = gh_api(ep + "/files?per_page=100", paginate=True)
+        pr["files"] = fetch_pr_files(ep, pr)
         prs.append(pr)
     return prs
 
@@ -573,10 +658,12 @@ def fetch_ci_status(repo: str, head_sha: str) -> str:
 def fetch_rules_from_github(repo: str, ref: str) -> str | None:
     try:
         item = gh_api(f"repos/{repo}/contents/REVIEW.md?ref={ref}")
-        text = base64.b64decode(item["content"]).decode("utf-8", errors="replace")
+        raw_bytes = base64.b64decode(item["content"])
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
         return None
-    return text.encode()[:MAX_RULES_BYTES].decode("utf-8", errors="ignore") or None
+    if len(raw_bytes) > MAX_RULES_BYTES:
+        raise ValueError(f"REVIEW.md exceeds {MAX_RULES_BYTES} byte limit; skipping model review.")
+    return raw_bytes.decode("utf-8", errors="replace") or None
 
 
 def run_model_review(pr: dict, api_key: str, model: str, language: str, rules: str | None) -> dict:
@@ -664,13 +751,8 @@ def run_model_review(pr: dict, api_key: str, model: str, language: str, rules: s
 
 
 def sync_risk_label(repo: str, number: int, grade: str, existing_labels: list[str]) -> None:
+    """Attach the new risk label first, then remove stale risk labels so add failures keep prior state."""
     target = RISK_LABELS[grade]
-    for lbl in RISK_LABELS.values():
-        if lbl != target and lbl in existing_labels:
-            try:
-                gh_api(f"repos/{repo}/issues/{number}/labels/{lbl}", method="DELETE")
-            except subprocess.CalledProcessError:
-                pass
     if target not in existing_labels:
         try:
             gh_api(
@@ -681,6 +763,48 @@ def sync_risk_label(repo: str, number: int, grade: str, existing_labels: list[st
         except subprocess.CalledProcessError:
             pass
         gh_api(f"repos/{repo}/issues/{number}/labels", method="POST", data={"labels": [target]})
+    for lbl in RISK_LABELS.values():
+        if lbl != target and lbl in existing_labels:
+            try:
+                gh_api(f"repos/{repo}/issues/{number}/labels/{lbl}", method="DELETE")
+            except subprocess.CalledProcessError:
+                pass
+
+
+def current_actor_login() -> str | None:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return "github-actions[bot]"
+    try:
+        viewer = gh_api("user")
+        login = viewer.get("login") if isinstance(viewer, dict) else None
+        return login if isinstance(login, str) else None
+    except (subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return None
+
+
+def upsert_gate_comment(repo: str, number: int, body: str, actor: str | None = None) -> None:
+    """Update our own marker comment when possible; never break if another user echoed the marker."""
+    comments = gh_api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
+    marker_tag = f"<!-- {MARKER} -->"
+    candidates = [c for c in comments if marker_tag in (c.get("body") or "")]
+    if actor:
+        owned = [c for c in candidates if (c.get("user") or {}).get("login") == actor]
+    else:
+        owned = [c for c in candidates if (c.get("user") or {}).get("login") == "github-actions[bot]"] or candidates
+    if owned:
+        try:
+            gh_api(f"repos/{repo}/issues/comments/{owned[-1]['id']}", method="PATCH", data={"body": body})
+            return
+        except subprocess.CalledProcessError:
+            pass
+    gh_api(f"repos/{repo}/issues/{number}/comments", method="POST", data={"body": body})
+
+
+def verify_pr_revision(ep: str, head_sha: str, base_ref: str) -> dict:
+    latest = gh_api(ep)
+    if latest["head"]["sha"] != head_sha or latest["base"]["ref"] != base_ref:
+        raise ValueError("PR head or base branch changed during evaluation; skipping stale run.")
+    return latest
 
 
 def run_github_gate(repo: str, number: int, head_sha: str, *, post: bool, merge_if_ready: bool, wait_ci: int) -> None:
@@ -688,7 +812,11 @@ def run_github_gate(repo: str, number: int, head_sha: str, *, post: bool, merge_
     pr = gh_api(ep)
     if pr["head"]["sha"] != head_sha:
         raise ValueError("PR head moved since workflow started; skipping stale run.")
-    pr["files"] = gh_api(ep + "/files?per_page=100", paginate=True)
+    base_ref = pr["base"]["ref"]
+    pr["files"] = fetch_pr_files(ep, pr)
+
+    # Confirm the PR head and base branch did not shift while collecting files.
+    pr_latest = verify_pr_revision(ep, head_sha, base_ref)
 
     # Stage 1: Deterministic Triage
     risk = calculate_risk(pr["files"])
@@ -703,8 +831,8 @@ def run_github_gate(repo: str, number: int, head_sha: str, *, post: bool, merge_
     source = "위험 점수 + CI / Risk score + CI"
 
     if api_key:
-        rules = fetch_rules_from_github(repo, pr["base"]["ref"])
         try:
+            rules = fetch_rules_from_github(repo, base_ref)
             review = run_model_review(pr, api_key, model, language, rules)
             rules_note = "REVIEW.md 적용" if rules else "REVIEW.md 없음"
             source = f"모델 리뷰 ({model}, {rules_note})"
@@ -714,34 +842,35 @@ def run_github_gate(repo: str, number: int, head_sha: str, *, post: bool, merge_
 
     # Stage 3: Merge Gate Evaluation & Posting
     overall, _, _ = evaluate_gate(risk, review, ci, awaiting_review=awaiting_review)
-    body = render_review_markdown(risk, review, source, ci, awaiting_review=awaiting_review)
+    body = render_review_markdown(risk, review, source, ci, awaiting_review=awaiting_review, head_sha=head_sha)
 
     if not post:
         print(body)
         return
 
-    existing_labels = [lbl["name"] for lbl in pr.get("labels", [])]
+    existing_labels = [lbl["name"] for lbl in pr_latest.get("labels", [])]
     sync_risk_label(repo, number, risk["grade"], existing_labels)
 
-    # Upsert single marker comment to keep PR timeline clean
-    comments = gh_api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
-    marker_tag = f"<!-- {MARKER} -->"
-    existing_comment = next((c for c in comments if marker_tag in (c.get("body") or "")), None)
-    if existing_comment:
-        gh_api(f"repos/{repo}/issues/comments/{existing_comment['id']}", method="PATCH", data={"body": body})
-    else:
-        gh_api(f"repos/{repo}/issues/{number}/comments", method="POST", data={"body": body})
+    actor = current_actor_login()
+    upsert_gate_comment(repo, number, body, actor=actor)
 
     if not merge_if_ready:
         return
 
+    initial_ci = ci
     deadline = time.monotonic() + wait_ci * 60
-    while ci == "pending" and time.monotonic() < deadline:
+    while ci in {"pending", "unknown"} and time.monotonic() < deadline:
         time.sleep(20)
         ci = fetch_ci_status(repo, head_sha)
 
+    # Refresh the gate comment if CI status changed while waiting.
+    if ci != initial_ci:
+        updated_body = render_review_markdown(risk, review, source, ci, awaiting_review=awaiting_review, head_sha=head_sha)
+        upsert_gate_comment(repo, number, updated_body, actor=actor)
+
     overall, _, _ = evaluate_gate(risk, review, ci, awaiting_review=awaiting_review)
     if is_merge_allowed(overall, ci, awaiting_review=awaiting_review):
+        verify_pr_revision(ep, head_sha, base_ref)
         gh_api(ep + "/merge", method="PUT", data={"sha": head_sha, "merge_method": "squash"})
         print("PR merged through pr-review-gate.")
     else:
@@ -794,7 +923,7 @@ def main(argv: list[str] | None = None) -> None:
                 prs = fetch_recent_prs(args.repo, args.days)
                 source = f"`{args.repo}` 열린 PR 전체 + 최근 {args.days}일 닫힌 PR"
             previous = args.out.read_text(encoding="utf-8") if args.out.is_file() else ""
-            args.out.write_text(build_review_md(prs, source, previous), encoding="utf-8")
+            write_text_atomic(args.out, build_review_md(prs, source, previous))
             print(f"Wrote {args.out} ({len(prs)} PRs)")
         elif args.action == "local":
             pr = read_local_pr(args.repo, args.base, args.head, args.number, args.title, args.body)

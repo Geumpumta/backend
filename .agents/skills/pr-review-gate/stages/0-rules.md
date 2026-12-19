@@ -4,9 +4,9 @@
 
 ## 실행 순서
 
-1. **Python으로 뼈대 + 최근 30일 위험 경로/이력 생성**
+1. **Python으로 뼈대 + 최근 30일 위험 경로/이력 생성** (`<SKILL_DIR>`은 이 스킬 폴더, `<TARGET_REPO>`는 대상 저장소 루트)
    ```sh
-   python3 kit/review_gate.py review-md --repo OWNER/REPO --days 30 --out TARGET/REVIEW.md
+   python3 <SKILL_DIR>/kit/review_gate.py review-md --repo OWNER/REPO --days 30 --out <TARGET_REPO>/REVIEW.md
    ```
    - 기존 `TARGET/REVIEW.md`가 이미 있으면 `## 규칙 / Rules`와 `## 검사 / Checks` 본문은 그대로 보존되고, 아래쪽 `위험 경로`·`있었던 일`만 최신 30일치로 갱신된다.
 

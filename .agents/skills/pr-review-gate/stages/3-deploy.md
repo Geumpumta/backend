@@ -6,7 +6,7 @@
 
 1. **Python으로 배포 리스크 자동 스캔**
    ```sh
-   python3 kit/review_gate.py deploy-check TARGET_REPO --base LAST_RELEASE_TAG --head main --markdown
+   python3 <SKILL_DIR>/kit/review_gate.py deploy-check <TARGET_REPO> --base LAST_RELEASE_TAG --head main --markdown
    ```
    - 스크립트가 릴리스 diff에서 아래 3가지 배포 고위험 영역을 결정론적으로 탐지한다:
      - 🔴 **DB 스키마 · 마이그레이션** (`migrations/`, `flyway`, `liquibase`, `schema`, `.sql`)

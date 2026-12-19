@@ -158,24 +158,28 @@ npx skills add Juhye0k/skills_repo --skill pr-review-gate
 ```
 
 ### 주요 CLI 명령어
+> 아래 명령은 어느 작업 디렉터리에서 실행해도 동작하도록 **스킬 디렉터리(`<SKILL_DIR>`, 예: `.agents/skills/pr-review-gate`)** 와 **검사 대상 저장소(`<TARGET_REPO>`, 예: `.`)** 를 구분해 지정합니다.
+
 ```bash
-# Stage 0: REVIEW.md 생성 / 최근 30일 이력 갱신 (기존 규칙 보존)
-python3 kit/review_gate.py review-md --repo OWNER/REPO --days 30 --out TARGET/REVIEW.md
+# Stage 0: REVIEW.md 생성 / 최근 30일 이력 갱신 (기존 규칙 보존 · 원자적 교체)
+python3 <SKILL_DIR>/kit/review_gate.py review-md --repo OWNER/REPO --days 30 --out <TARGET_REPO>/REVIEW.md
 
 # Stage 1: 로컬 브랜치 위험 점수 + 에이전트 리뷰 JSON 결합해 🟢🟠🔴 표 출력
-python3 kit/review_gate.py local TARGET --base main --head HEAD --review-json review.json --markdown
+python3 <SKILL_DIR>/kit/review_gate.py local <TARGET_REPO> --base main --head HEAD --review-json review.json --markdown
 
-# Stage 2: 대상 저장소에 GitHub Actions 설치 (미리보기 → 적용)
-python3 setup.py TARGET --dry-run
-python3 setup.py TARGET --apply --auto-merge off   # 또는 on
+# Stage 2: 대상 저장소에 GitHub Actions 설치 (미리보기 → 적용, 이후 기본 브랜치에 반영 필요)
+python3 <SKILL_DIR>/setup.py <TARGET_REPO> --dry-run
+python3 <SKILL_DIR>/setup.py <TARGET_REPO> --apply --auto-merge off   # 또는 on
 
 # Stage 3: 프로덕션 배포 전 DB/설정/핵심 도메인 리스크 스캔
-python3 kit/review_gate.py deploy-check TARGET --base v1.0.0 --head main --markdown
+python3 <SKILL_DIR>/kit/review_gate.py deploy-check <TARGET_REPO> --base v1.0.0 --head main --markdown
 ```
+
+> **자동 머지와 배포 워크플로 참고**: `--auto-merge on`은 워크플로의 `GITHUB_TOKEN`으로 머지합니다. GitHub 정책상 `GITHUB_TOKEN`이 만든 `push` 이벤트는 후속 `push` 기반 배포(CD) 워크플로를 자동 시작하지 않으므로, 자동 배포 체인이 필요한 저장소에서는 `--auto-merge off`로 수동 머지하거나 별도 GitHub App/PAT 토큰을 사용하세요.
 
 ### 단위 테스트 실행
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s <SKILL_DIR>/tests -v
 ```
 
 ### 에이전트 사용 예시 프롬프트

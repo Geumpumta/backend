@@ -19,7 +19,7 @@ PR을 올리기 전에 내 PC에서 `REVIEW.md` 규칙 위반과 위험 점수�
 
 3. **Python 엔진으로 결정론적 채점 및 🟢🟠🔴 표 출력**
    ```sh
-   python3 kit/review_gate.py local TARGET_REPO --base BASE --head HEAD --review-json review.json --markdown
+   python3 <SKILL_DIR>/kit/review_gate.py local <TARGET_REPO> --base BASE --head HEAD --review-json review.json --markdown
    ```
    - 로컬 테스트를 직접 돌려 통과했다면 `--ci passed` 옵션을 함께 전달할 수 있다.
 
